@@ -78,6 +78,28 @@ pub struct Invite {
     pub team_ids: Vec<i64>,
 }
 
+struct Mailbox(String);
+
+#[derive(Fill)]
+#[fills(User)]
+struct Registration {
+    name: String,
+    kind: String,
+    #[fill(column = "email", try_with = Registration::email)]
+    mailbox: Mailbox,
+    #[fill(skip)]
+    domain: String,
+}
+
+impl Registration {
+    fn email(&self) -> laravel::Result<String> {
+        if self.domain.is_empty() {
+            return Err(laravel::error::fail("A domain is required."));
+        }
+        Ok(format!("{}@{}", self.mailbox.0, self.domain))
+    }
+}
+
 #[model(hooks)]
 pub struct Article {
     pub id: i64,
@@ -848,6 +870,48 @@ async fn a_fill_struct_fills_from_a_reference_and_stays_usable() -> laravel::Res
             (built.name.as_str(), built.email.as_str()),
             ("Taylor", "james@laravel.com")
         );
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn fill_converts_a_column_from_the_whole_input() -> laravel::Result<()> {
+    let app = app();
+    app.scope(async || {
+        create_tables().await?;
+        let mut input = Registration {
+            name: "Taylor".into(),
+            kind: "member".into(),
+            mailbox: Mailbox("taylor".into()),
+            domain: "example.com".into(),
+        };
+
+        let mut user = create!(User { ..&input }).await?;
+        assert_eq!(user.email, "taylor@example.com");
+
+        input.domain = "laravel.com".into();
+        update!(user { ..input }).await?;
+        assert_eq!(user.email, "taylor@laravel.com");
+
+        let invalid = Registration {
+            name: "Changed".into(),
+            kind: "admin".into(),
+            mailbox: Mailbox("taylor".into()),
+            domain: String::new(),
+        };
+        let Err(error) = update!(user { ..&invalid }).await else {
+            panic!("expected the conversion to fail");
+        };
+        assert!(error.to_string().contains("A domain is required."));
+        assert_eq!(user.name, "Taylor");
+        let row = User::query().filter(User::id.eq(user.id)).first().await?.unwrap();
+        assert_eq!(row.name, "Taylor");
+        assert_eq!(row.email, "taylor@laravel.com");
+
+        let replacement = User::create().fill(invalid).email("fallback@example.com").await?;
+        assert_eq!(replacement.email, "fallback@example.com");
 
         Ok(())
     })

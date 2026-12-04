@@ -53,13 +53,14 @@ pub trait Fill<M: FillTarget>: Send {
 /// A struct that fills column values for model `M` from a reference, with clones of its fields, so
 /// the struct stays usable.
 ///
-/// `#[derive(Fill)]` implements this trait when every filled field is `Clone`. A reference to such
-/// a struct implements [`Fill`].
+/// `#[derive(Fill)]` implements this trait when every directly filled field is `Clone`.
+/// Fields with a `#[fill(try_with = path)]` conversion get their values from the conversion.
+/// A reference to a struct implementing this trait implements [`Fill`].
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "a reference to `{Self}` can't fill a `{M}`",
-    label = "expected a struct that derives `Fill` and whose filled fields are `Clone`",
-    note = "filling from a reference clones each filled field, so each field's type must implement `Clone`"
+    label = "expected a struct that derives `Fill` and whose directly filled fields are `Clone`",
+    note = "filling from a reference clones each filled field, so each directly filled field's type must implement `Clone`"
 )]
 pub trait FillRef<M: FillTarget> {
     /// Sets a clone of each field's value on its column.
@@ -375,6 +376,12 @@ impl<M: Model> Assignments<M> {
     /// [`db::Columns`](crate::db::Columns) field.
     pub fn __set<C: ColumnsOf<M>, V: FillValue<C::Value>>(&mut self, column: C, value: V) {
         self.push(column, value.fill(), false);
+    }
+
+    /// Sets `column` to a converted DTO value. The write returns any conversion error
+    /// if this assignment hasn't been replaced by a later value.
+    pub fn __try_set<C: ColumnsOf<M>, V: FillValue<C::Value> + 'static>(&mut self, column: C, value: Result<V>) {
+        self.push(column, async move { value?.fill().await }, false);
     }
 
     /// Sets `column` to the value of a [`Sometimes`] field when the request sent the field, and

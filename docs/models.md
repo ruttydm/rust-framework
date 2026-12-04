@@ -1011,6 +1011,37 @@ pub async fn publish(author: &User, input: PublishPost) -> laravel::Result<Post>
 }
 ```
 
+#### Converting values from several fields
+
+Use `#[fill(try_with = path)]` when a model column needs a fallible conversion that reads the fill struct. The function takes a reference to the whole struct and returns a `laravel::Result` containing an owned value the column accepts. You can also use `column = "..."` to name a different column.
+
+```rust
+use laravel::model::Fill;
+
+use crate::models::User;
+
+#[derive(Fill)]
+#[fills(User)]
+struct Registration {
+    name: String,
+    #[fill(column = "email", try_with = Registration::email)]
+    mailbox: String,
+    #[fill(skip)]
+    domain: String,
+}
+
+impl Registration {
+    fn email(&self) -> laravel::Result<String> {
+        if self.domain.is_empty() {
+            return Err(laravel::error::fail("A domain is required."));
+        }
+        Ok(format!("{}@{}", self.mailbox, self.domain))
+    }
+}
+```
+
+The function runs when the builder fills the values. The awaited create or update returns any conversion error for an assignment still in use. The conversion works with `..input` and `..&input`. Filling by reference clones the directly mapped fields and borrows the struct for conversions. This option is available for model fills.
+
 <a name="required-columns"></a>
 ### Required columns
 

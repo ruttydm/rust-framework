@@ -1,5 +1,5 @@
-use proc_macro2::TokenStream;
-use quote::{quote, quote_spanned};
+use proc_macro2::{Span, TokenStream};
+use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Attribute, Data, DataStruct, DeriveInput, Field, Fields, Ident, LitStr, Path};
 
@@ -17,14 +17,31 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         ));
     };
 
+    let mut conversions = Vec::new();
+    let mut ref_conversions = Vec::new();
     let mut sets = Vec::new();
     let mut copies = Vec::new();
     let mut filled_types = Vec::new();
-    for field in &fields.named {
+    for (index, field) in fields.named.iter().enumerate() {
         let ident = field.ident.as_ref().expect("named fields have names");
-        let Some(column) = column(field)? else {
+        let Some(FieldMapping { column, try_with }) = mapping(field)? else {
             continue;
         };
+        if let Some(converter) = try_with {
+            let converted = format_ident!("__laravel_converted_{index}", span = Span::mixed_site());
+            conversions.push(quote_spanned! {converter.span()=>
+                let #converted = #converter(&self);
+            });
+            ref_conversions.push(quote_spanned! {converter.span()=>
+                let #converted = #converter(self);
+            });
+            let set = quote_spanned! {converter.span()=>
+                __laravel_values.__try_set(#model::#column, #converted);
+            };
+            sets.push(set.clone());
+            copies.push(set);
+            continue;
+        }
         let set = if crate::syntax::sometimes_inner(&field.ty).is_some() {
             quote!(__sometimes)
         } else {
@@ -45,6 +62,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote! {
         impl ::laravel::model::Fill<#model> for #name {
             fn __fill(self, __laravel_values: &mut <#model as ::laravel::model::FillTarget>::Values) {
+                #(#conversions)*
                 #(#sets)*
             }
         }
@@ -54,6 +72,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             #(for<'__laravel> #filled_types: ::core::clone::Clone,)*
         {
             fn __fill_ref(&self, __laravel_values: &mut <#model as ::laravel::model::FillTarget>::Values) {
+                #(#ref_conversions)*
                 #(#copies)*
             }
         }
@@ -73,11 +92,16 @@ fn model(attrs: &[Attribute], name: &Ident) -> syn::Result<Path> {
     attr.parse_args()
 }
 
-/// The model column that a field fills: the field's own name, or the one `#[fill(column = "..")]`
-/// names. `None` for a field marked `#[fill(skip)]`, which fills no column.
-fn column(field: &Field) -> syn::Result<Option<Ident>> {
+struct FieldMapping {
+    column: Ident,
+    try_with: Option<Path>,
+}
+
+/// The column and optional conversion for a field. A skipped field fills no column.
+fn mapping(field: &Field) -> syn::Result<Option<FieldMapping>> {
     let ident = field.ident.as_ref().expect("named fields have names");
     let mut column: Option<LitStr> = None;
+    let mut try_with: Option<Path> = None;
     let mut skip = false;
     for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("fill")) {
         attr.parse_nested_meta(|meta| {
@@ -85,8 +109,17 @@ fn column(field: &Field) -> syn::Result<Option<Ident>> {
                 skip = true;
                 return Ok(());
             }
+            if meta.path.is_ident("try_with") {
+                if try_with.is_some() {
+                    return Err(meta.error("`try_with` is given twice"));
+                }
+                try_with = Some(meta.value()?.parse()?);
+                return Ok(());
+            }
             if !meta.path.is_ident("column") {
-                return Err(meta.error("`Fill` fields take `#[fill(column = \"..\")]` or `#[fill(skip)]`"));
+                return Err(meta.error(
+                    "`Fill` fields take `#[fill(column = \"..\")]`, `#[fill(try_with = path)]`, or `#[fill(skip)]`",
+                ));
             }
             if column.is_some() {
                 return Err(meta.error("`column` is given twice"));
@@ -96,15 +129,17 @@ fn column(field: &Field) -> syn::Result<Option<Ident>> {
         })?;
     }
     if skip {
-        return match column {
-            Some(column) => Err(syn::Error::new_spanned(column, "a skipped field fills no column")),
-            None => Ok(None),
-        };
+        if let Some(column) = column {
+            return Err(syn::Error::new_spanned(column, "a skipped field fills no column"));
+        }
+        if let Some(try_with) = try_with {
+            return Err(syn::Error::new_spanned(try_with, "a skipped field has no conversion"));
+        }
+        return Ok(None);
     }
 
-    column
-        .map_or_else(|| Ok(ident.clone()), |column| crate::syntax::field_ident(&column))
-        .map(Some)
+    let column = column.map_or_else(|| Ok(ident.clone()), |column| crate::syntax::field_ident(&column))?;
+    Ok(Some(FieldMapping { column, try_with }))
 }
 
 #[cfg(test)]
@@ -142,6 +177,14 @@ mod tests {
             (
                 "#[fills(User)] struct Register { #[fill(skip, column = \"a\")] name: String }",
                 "a skipped field fills no column",
+            ),
+            (
+                "#[fills(User)] struct Register { #[fill(try_with = first, try_with = second)] name: String }",
+                "`try_with` is given twice",
+            ),
+            (
+                "#[fills(User)] struct Register { #[fill(skip, try_with = convert)] name: String }",
+                "a skipped field has no conversion",
             ),
             (
                 "#[fills(User)] struct Register { #[fill(column = \"two words\")] name: String }",
