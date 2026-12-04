@@ -94,7 +94,7 @@ struct Registration {
 impl Registration {
     fn email(&self) -> laravel::Result<String> {
         if self.domain.is_empty() {
-            return Err(laravel::error::fail("A domain is required."));
+            return Err(laravel::Error::msg("A domain is required."));
         }
         Ok(format!("{}@{}", self.mailbox.0, self.domain))
     }
