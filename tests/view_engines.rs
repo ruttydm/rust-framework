@@ -299,3 +299,20 @@ async fn the_debug_page_shows_the_source_an_engine_gives_with_its_error() {
         .assert_see("/embedded/views/report.broken:2")
         .assert_see_html(r#"aria-current="true"><span class="line-number">2</span>{{ nmae }}"#);
 }
+
+#[test]
+fn applications_can_list_and_read_embedded_files() {
+    let files = laravel::embed!("resources");
+    let listed: Vec<_> = files.files().collect();
+    assert!(!listed.is_empty());
+    assert!(listed.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    let (path, bytes) = listed[0];
+    assert_eq!(files.read(path, false).as_deref(), Some(bytes));
+
+    let edited = root("embedded-debug", &[("entry.txt", "edited")]);
+    let directory = Box::leak(edited.to_str().unwrap().to_owned().into_boxed_str());
+    let files = laravel::embed::Embedded::__new(directory, &[("entry.txt", b"built")]);
+    assert_eq!(files.read("entry.txt", true).as_deref(), Some(b"edited".as_slice()));
+    assert_eq!(files.read("entry.txt", false).as_deref(), Some(b"built".as_slice()));
+    assert!(files.read("../entry.txt", true).is_none());
+}

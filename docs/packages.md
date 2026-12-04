@@ -349,6 +349,8 @@ Reference package assets using [`vendor_asset`](urls.md#package-assets) in Rust 
 
 Laravel appends a content hash query string (`/vendor/inspire/inspire.css?id=34b6aba9…`) for cache busting. Applications can override any asset by placing a replacement file in `public/vendor/inspire/`.
 
+Use `Embedded::files()` to list the files compiled into the binary. To read a file and pick up edits in development, call `embedded.read(path, config.app.debug)`.
+
 <a name="building-assets-with-vite"></a>
 ### Building assets with Vite
 

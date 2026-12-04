@@ -41,35 +41,16 @@ impl Embedded {
             .ok()
             .map(|index| self.files[index].1)
     }
-}
 
-/// What Laravel's own crates read from an [`Embedded`] directory.
-///
-/// The `laravel` crate doesn't export this trait, so applications can't call these methods.
-pub trait EmbeddedInternals {
-    /// Every embedded file, as `(path, bytes)`.
-    fn files(&self) -> impl ExactSizeIterator<Item = (&'static str, &'static [u8])>;
-
-    /// Whether to read files from the source directory on disk instead of the embedded bytes.
-    fn on_disk(&self, debug: bool) -> bool;
-
-    /// Read a file from disk when `on_disk(debug)` is true, or from the embedded bytes.
-    fn read(&self, path: &str, debug: bool) -> Option<Cow<'static, [u8]>>;
-
-    /// The path to `path` inside the embedded source directory.
-    fn path(&self, path: &str) -> PathBuf;
-}
-
-impl EmbeddedInternals for Embedded {
-    fn files(&self) -> impl ExactSizeIterator<Item = (&'static str, &'static [u8])> {
+    /// Every file compiled into the binary, as `(path, bytes)`, sorted by path.
+    pub fn files(&self) -> impl ExactSizeIterator<Item = (&'static str, &'static [u8])> {
         self.files.iter().copied()
     }
 
-    fn on_disk(&self, debug: bool) -> bool {
-        debug && self.directory().is_dir()
-    }
-
-    fn read(&self, path: &str, debug: bool) -> Option<Cow<'static, [u8]>> {
+    /// Reads from the source directory when `debug` is true and the directory exists.
+    /// Otherwise, reads the embedded bytes. Returns `None` if the file cannot be read.
+    #[must_use]
+    pub fn read(&self, path: &str, debug: bool) -> Option<Cow<'static, [u8]>> {
         if !is_plain_path(path) {
             return None;
         }
@@ -79,6 +60,23 @@ impl EmbeddedInternals for Embedded {
         }
 
         self.get(path).map(Cow::Borrowed)
+    }
+}
+
+/// What Laravel's own crates read from an [`Embedded`] directory.
+///
+/// The `laravel` crate doesn't export this trait, so applications can't call these methods.
+pub trait EmbeddedInternals {
+    /// Whether to read files from the source directory on disk instead of the embedded bytes.
+    fn on_disk(&self, debug: bool) -> bool;
+
+    /// The path to `path` inside the embedded source directory.
+    fn path(&self, path: &str) -> PathBuf;
+}
+
+impl EmbeddedInternals for Embedded {
+    fn on_disk(&self, debug: bool) -> bool {
+        debug && self.directory().is_dir()
     }
 
     fn path(&self, path: &str) -> PathBuf {
