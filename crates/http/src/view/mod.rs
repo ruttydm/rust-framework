@@ -4,6 +4,7 @@ pub(crate) mod attributes;
 mod config;
 mod engine;
 mod finder;
+mod fonts;
 #[cfg(feature = "minijinja")]
 mod jinja;
 #[doc(hidden)]
@@ -28,6 +29,7 @@ pub use self::config::{ViewConfig, ViewConfigInternals};
 pub use self::engine::Format;
 pub use self::engine::{DataLayers, Engine, Template, TemplateError};
 pub use self::finder::{ViewError, ViewFile, ViewFinder, ViewSource};
+pub use self::fonts::fonts;
 #[cfg(feature = "minijinja")]
 pub use self::jinja::MiniJinja;
 use crate::config::Config;
@@ -658,8 +660,12 @@ pub fn js(value: impl Serialize) -> Result<Html> {
     Ok(Html::raw(script))
 }
 
+const VITE_BUILD_DIRECTORY: &str = "build";
+
 pub(crate) fn assets(config: &Config) -> ::vite::Vite {
-    ::vite::Vite::with_public_dir(config.app.public_path("")).watch(config.app.debug)
+    ::vite::Vite::with_public_dir(config.app.public_path(""))
+        .build_dir(VITE_BUILD_DIRECTORY)
+        .watch(config.app.debug)
 }
 
 fn assets_for(context: &Context, nonce: Option<&str>) -> ::vite::Vite {

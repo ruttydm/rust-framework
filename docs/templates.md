@@ -490,6 +490,8 @@ The `vite` function renders script and stylesheet tags for your [Vite](https://v
 
 Every entry point must be listed in `input` inside `vite.config.ts`. New applications list `resources/js/app.tsx` (which imports `resources/css/app.css` for Inertia pages), so add `resources/css/app.css` to `input` if you load it directly in a server-rendered layout. For React entry points, include `{{ vite_react_refresh() }}` before `{{ vite(...) }}`.
 
+Call `fonts()` in a MiniJinja template, or `laravel::view::fonts()?` in Rust, to include font preloads and styles from the Laravel Vite plugin’s font manifest. The markup carries the current CSP nonce when one was set.
+
 While Vite's dev server is running in debug mode, the browser also reloads automatically when your Rust application restarts with new code.
 
 <a name="content-security-policy-nonces"></a>

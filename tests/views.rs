@@ -604,6 +604,68 @@ async fn vite_tags_come_from_the_build_manifest() {
 }
 
 #[tokio::test]
+async fn fonts_render_preloads_and_styles_with_the_request_nonce() {
+    let root = root(
+        "vite-fonts",
+        &[
+            ("resources/views/head.html", "{{ fonts() }}"),
+            ("public/build/assets/fonts.css", "@font-face { font-family: Inter; }"),
+            (
+                "public/build/fonts-manifest.json",
+                r#"{"version":1,"families":{"inter":{}},"preloads":[{"alias":"inter","file":"assets/inter.woff2","type":"font/woff2","crossorigin":""}],"style":{"file":"assets/fonts.css"}}"#,
+            ),
+        ],
+    );
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .create();
+    let nonce = std::process::id().to_string();
+    let html = app
+        .scope(async || {
+            laravel::view::use_csp_nonce(&nonce);
+            view("head", ()).render().unwrap().into_string()
+        })
+        .await;
+    assert!(html.contains(&format!(r#"<link rel="preload" as="font" href="/build/assets/inter.woff2" type="font/woff2" crossorigin nonce="{nonce}">"#)), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<style nonce=\"{nonce}\">\n@font-face {{ font-family: Inter; }}\n</style>"
+        )),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn fonts_use_the_development_manifest_while_vite_is_hot() {
+    let root = root(
+        "vite-fonts-hot",
+        &[
+            ("resources/views/head.html", "{{ fonts() }}"),
+            ("public/hot", "http://localhost:5173"),
+            (
+                "public/fonts-manifest.dev.json",
+                r#"{"version":1,"families":{"inter":{}},"preloads":[{"alias":"inter","url":"http://localhost:5173/inter.woff2","crossorigin":"anonymous"}],"style":{"inline":"@font-face { font-family: Inter; }"}}"#,
+            ),
+        ],
+    );
+
+    let html = render(&root, view("head", ())).await.unwrap();
+    assert_eq!(
+        html,
+        concat!(
+            r#"<link rel="preload" as="font" href="http://localhost:5173/inter.woff2" crossorigin="anonymous">"#,
+            "\n<style>\n@font-face { font-family: Inter; }\n</style>"
+        )
+    );
+}
+
+#[tokio::test]
+async fn fonts_without_a_manifest_render_empty_markup() {
+    let root = root("no-vite-fonts", &[("resources/views/head.html", "{{ fonts() }}")]);
+    assert_eq!(render(&root, view("head", ())).await.unwrap(), "");
+}
+
+#[tokio::test]
 async fn vite_tags_point_at_the_dev_server_while_it_runs() {
     let root = root("vite-hot", &vite_files(true));
 
