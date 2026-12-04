@@ -53,8 +53,8 @@ use crate::session::Session;
 /// [`Template::session`], and [`Attributes`](super::Attributes) for
 /// components' attributes.
 pub trait Engine: Send + Sync + 'static {
-    /// Renders the template, or only its [block](Template::block) when one is requested. An
-    /// engine without blocks should fail when a block is requested.
+    /// Renders the template, or concatenates its requested [blocks](Template::blocks) in order.
+    /// An engine without blocks should fail when any blocks are requested.
     ///
     /// # Errors
     ///
@@ -90,7 +90,7 @@ pub struct Template<'a> {
     pub(super) data: &'a Map<String, Value>,
     pub(super) markup: &'a [(String, Html)],
     pub(super) old_input: Option<&'a Map<String, Value>>,
-    pub(super) block: Option<&'a str>,
+    pub(super) blocks: &'a [String],
     pub(super) format: Format,
     pub(super) finder: &'a Arc<ViewFinder>,
     pub(super) session: Option<&'a Session>,
@@ -158,11 +158,20 @@ impl Template<'_> {
         }
     }
 
-    /// The block to render instead of the whole template, as with
-    /// [`View::fragment`](super::View::fragment), or `None` to render the whole template.
+    /// The first requested block, or `None` when rendering the whole template.
+    /// Engines should use [`blocks`](Self::blocks) to support multiple fragments.
     #[must_use]
     pub const fn block(&self) -> Option<&str> {
-        self.block
+        match self.blocks {
+            [first, ..] => Some(first.as_str()),
+            [] => None,
+        }
+    }
+
+    /// The blocks to render in order. An empty slice means to render the whole template.
+    #[must_use]
+    pub const fn blocks(&self) -> &[String] {
+        self.blocks
     }
 
     /// Whether the view renders plain text, such as an email's text body. In that case, an
@@ -217,7 +226,7 @@ impl fmt::Debug for Template<'_> {
         f.debug_struct("Template")
             .field("name", &self.name)
             .field("file", &self.file)
-            .field("block", &self.block)
+            .field("blocks", &self.blocks)
             .finish_non_exhaustive()
     }
 }

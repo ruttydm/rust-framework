@@ -254,6 +254,8 @@ pub async fn index(Query(search): Query<Search>) -> laravel::Result<View> {
 
 Now `/users?q=Alice` renders the full page, while `/users?q=Alice&fragment=results` renders only the `results` block for your JavaScript to swap into `#results`.
 
+Use `fragments(["results", "pagination"])` to concatenate several blocks in the given order, or `fragments_if(partial, ["results", "pagination"])` to select them conditionally. An empty list renders the whole view. Custom engines can read the requested names from `template.blocks()`.
+
 <a name="reloading-views"></a>
 ## Reloading and deploying views
 

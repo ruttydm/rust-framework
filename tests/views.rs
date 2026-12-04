@@ -184,6 +184,33 @@ async fn fragments_render_their_block_alone_with_the_templates_imports_and_varia
 }
 
 #[tokio::test]
+async fn fragments_render_in_the_requested_order() {
+    let root = root(
+        "multiple-fragments",
+        &[(
+            "resources/views/blocks.html",
+            "page:{% block first %}A{% endblock %}{% block second %}B{% endblock %}",
+        )],
+    );
+
+    let partial = view("blocks", ()).fragments_if(true, ["second", "first", "second"]);
+    assert_eq!(render(&root, partial).await.unwrap(), "BAB");
+    let full = view("blocks", ()).fragments_if(false, ["second", "first"]);
+    assert_eq!(render(&root, full).await.unwrap(), "page:AB");
+    let cleared = view("blocks", ())
+        .fragment("first")
+        .fragments(std::iter::empty::<&str>());
+    assert_eq!(render(&root, cleared).await.unwrap(), "page:AB");
+    let single = view("blocks", ()).fragments(["first", "second"]).fragment("first");
+    assert_eq!(render(&root, single).await.unwrap(), "A");
+    assert!(
+        render(&root, view("blocks", ()).fragments(["first", "missing"]))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn applications_choose_between_a_fragment_and_the_whole_page() {
     let root = root("conditional-fragments", &[LAYOUT, INDEX, NAV]);
     let app = Application::configure()

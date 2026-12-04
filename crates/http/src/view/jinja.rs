@@ -235,16 +235,19 @@ impl Engine for MiniJinja {
 
         let failed = |error: minijinja::Error| template_error(error, template, &prepared.environment);
         let compiled = prepared.environment.get_template(template.name()).map_err(failed)?;
-        let markup = match template.block() {
+        let markup = if template.blocks().is_empty() {
+            compiled.render(&context).map_err(failed)?
+        } else {
             #[expect(
                 deprecated,
-                reason = "`eval_to_state` is the only way to render one block with the template's extends and assignments"
+                reason = "`eval_to_state` is the only way to render blocks with the template's extends and assignments"
             )]
-            Some(block) => compiled
-                .eval_to_state(&context)
-                .and_then(|mut state| state.render_block(block))
-                .map_err(failed)?,
-            None => compiled.render(&context).map_err(failed)?,
+            let mut state = compiled.eval_to_state(&context).map_err(failed)?;
+            let mut markup = String::new();
+            for block in template.blocks() {
+                markup.push_str(&state.render_block(block).map_err(failed)?);
+            }
+            markup
         };
         Ok(Html::raw(markup))
     }

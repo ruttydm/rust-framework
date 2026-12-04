@@ -67,7 +67,7 @@ pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
         data: data.into_view_data(),
         markup: Vec::new(),
         old_input: None,
-        block: None,
+        blocks: Vec::new(),
         status: None,
         headers: PendingHeaders::default(),
         location: Location::caller(),
@@ -101,7 +101,7 @@ pub struct View {
     pub(crate) data: ViewData,
     markup: Vec<(String, Html)>,
     old_input: Option<Map<String, Value>>,
-    block: Option<String>,
+    blocks: Vec<String>,
     status: Option<http::StatusCode>,
     headers: PendingHeaders,
     location: &'static Location<'static>,
@@ -157,7 +157,8 @@ impl View {
     /// }
     /// ```
     pub fn fragment(mut self, block: impl Into<String>) -> Self {
-        self.block = Some(block.into());
+        self.blocks.clear();
+        self.blocks.push(block.into());
         self
     }
 
@@ -165,6 +166,18 @@ impl View {
     /// `view(..).fragment_if(partial, "results")`.
     pub fn fragment_if(self, condition: bool, block: impl Into<String>) -> Self {
         if condition { self.fragment(block) } else { self }
+    }
+
+    /// Renders the named blocks in order, concatenated without a separator. An empty list
+    /// renders the whole view. Replaces any previously selected blocks.
+    pub fn fragments(mut self, blocks: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.blocks = blocks.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Selects the named blocks when `condition` is true.
+    pub fn fragments_if(self, condition: bool, blocks: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        if condition { self.fragments(blocks) } else { self }
     }
 
     /// The view's name.
@@ -221,7 +234,7 @@ impl View {
             data,
             markup: &self.markup,
             old_input: self.old_input.as_ref(),
-            block: self.block.as_deref(),
+            blocks: &self.blocks,
             format,
             finder: &views.finder,
             session,
@@ -301,7 +314,10 @@ impl IntoResponse for View {
         response.extensions_mut().insert(RenderedView {
             name: self.name,
             data: Arc::new(self.data),
-            fragment: self.block,
+            fragment: match self.blocks.len() {
+                1 => self.blocks.into_iter().next(),
+                _ => None,
+            },
         });
         response
     }
