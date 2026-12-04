@@ -283,6 +283,8 @@ Package views are referenced with a `namespace::` prefix, so `billing::invoice` 
 
 `namespace` also accepts a directory path if you want to keep some of your application's own views outside `resources/views` (for example, `views.namespace("mail", "resources/mail")` inside `with_views`).
 
+Register extra directories for un-namespaced views with `views.location("resources/admin")`. Laravel searches them in registration order before `resources/views`. Tools can inspect `namespaces()` and `locations()` on the view configuration or finder.
+
 <a name="other-template-engines"></a>
 ## Other template engines
 

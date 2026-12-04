@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -26,6 +26,7 @@ use crate::config::Config;
 pub struct ViewConfig {
     engines: Vec<(String, Arc<dyn Engine>)>,
     namespaces: BTreeMap<String, ViewSource>,
+    locations: Vec<PathBuf>,
     shared: Map<String, Value>,
     base_path: PathBuf,
     #[cfg(feature = "minijinja")]
@@ -66,6 +67,26 @@ impl ViewConfig {
         };
         self.namespaces.insert(namespace.to_owned(), source);
         self
+    }
+
+    /// The registered namespace sources, by name.
+    #[must_use]
+    pub const fn namespaces(&self) -> &BTreeMap<String, ViewSource> {
+        &self.namespaces
+    }
+
+    /// Adds a directory for un-namespaced views. Relative paths resolve against the application
+    /// base path. Added directories are searched in registration order before the default.
+    pub fn location(&mut self, path: impl AsRef<Path>) -> &mut Self {
+        let before_default = self.locations.len() - 1;
+        self.locations.insert(before_default, self.base_path.join(path));
+        self
+    }
+
+    /// The added directories in search order, followed by the default views directory.
+    #[must_use]
+    pub fn locations(&self) -> &[PathBuf] {
+        &self.locations
     }
 
     /// Shares a value with every view the application renders, under `key`. A view's own data
@@ -132,6 +153,7 @@ impl ViewConfigInternals for ViewConfig {
         Self {
             engines: Vec::new(),
             namespaces: BTreeMap::new(),
+            locations: vec![config.app.resource_path("views")],
             shared: Map::new(),
             base_path: config.app.base_path.clone(),
             #[cfg(feature = "minijinja")]
@@ -141,12 +163,7 @@ impl ViewConfigInternals for ViewConfig {
 
     fn build(self, config: &Config) -> Views {
         let extensions = self.engines.iter().map(|(extension, _)| extension.clone()).collect();
-        let finder = ViewFinder::new(
-            config.app.resource_path("views"),
-            self.namespaces,
-            extensions,
-            config.app.debug,
-        );
+        let finder = ViewFinder::new(self.locations, self.namespaces, extensions, config.app.debug);
 
         Views {
             engines: self.engines,
@@ -166,6 +183,7 @@ impl fmt::Debug for ViewConfig {
                 &self.engines.iter().map(|(extension, _)| extension).collect::<Vec<_>>(),
             )
             .field("namespaces", &self.namespaces)
+            .field("locations", &self.locations)
             .field("shared", &self.shared.keys().collect::<Vec<_>>())
             .finish()
     }

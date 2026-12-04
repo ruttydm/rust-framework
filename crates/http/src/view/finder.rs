@@ -17,7 +17,7 @@ use crate::embed::{Embedded, EmbeddedInternals as _};
 /// namespace, such as a package's views, have names like `billing::invoice`. An application
 /// overrides them with its own files in `resources/views/vendor/billing`.
 pub struct ViewFinder {
-    directory: PathBuf,
+    directories: Vec<PathBuf>,
     namespaces: BTreeMap<String, ViewSource>,
     extensions: Vec<String>,
     debug: bool,
@@ -159,18 +159,30 @@ fn list(paths: &[PathBuf]) -> String {
 
 impl ViewFinder {
     pub(super) fn new(
-        directory: PathBuf,
+        directories: Vec<PathBuf>,
         namespaces: BTreeMap<String, ViewSource>,
         extensions: Vec<String>,
         debug: bool,
     ) -> Self {
         Self {
-            directory,
+            directories,
             namespaces,
             extensions,
             debug,
             found: (!debug).then(RwLock::default),
         }
+    }
+
+    /// The registered namespace sources, by name.
+    #[must_use]
+    pub const fn namespaces(&self) -> &BTreeMap<String, ViewSource> {
+        &self.namespaces
+    }
+
+    /// The directories searched for un-namespaced views, in order.
+    #[must_use]
+    pub fn locations(&self) -> &[PathBuf] {
+        &self.directories
     }
 
     /// Finds a view's file, with any registered extension. Outside debug mode, the finder looks
@@ -217,7 +229,7 @@ impl ViewFinder {
 
     fn search(&self, name: &str, extensions: &[&str]) -> Result<ViewFile, ViewError> {
         let invalid = || ViewError::InvalidName { name: name.to_owned() };
-        let (locations, view) = self.locations(name)?;
+        let (locations, view) = self.sources(name)?;
 
         let explicit = extensions.iter().find_map(|extension| {
             let stem = view.strip_suffix(extension)?.strip_suffix('.')?;
@@ -264,9 +276,14 @@ impl ViewFinder {
         })
     }
 
-    fn locations<'a>(&'a self, name: &'a str) -> Result<(Vec<Location<'a>>, &'a str), ViewError> {
+    fn sources<'a>(&'a self, name: &'a str) -> Result<(Vec<Location<'a>>, &'a str), ViewError> {
         let Some((namespace, view)) = name.split_once("::") else {
-            return Ok((vec![Location::Directory(Cow::Borrowed(&self.directory))], name));
+            let sources = self
+                .directories
+                .iter()
+                .map(|directory| Location::Directory(Cow::Borrowed(directory)))
+                .collect();
+            return Ok((sources, name));
         };
         let Some(source) = self.namespaces.get(namespace) else {
             return Err(ViewError::UnknownNamespace {
@@ -275,7 +292,13 @@ impl ViewFinder {
             });
         };
 
-        let overrides = Location::Directory(Cow::Owned(self.directory.join("vendor").join(namespace)));
+        let overrides = Location::Directory(Cow::Owned(
+            self.directories
+                .last()
+                .expect("the default views directory")
+                .join("vendor")
+                .join(namespace),
+        ));
         let source = match source {
             ViewSource::Directory(directory) => Location::Directory(Cow::Borrowed(directory)),
             // In debug mode, a package's views are read from its source directory when it exists...
@@ -303,7 +326,7 @@ fn relative_path(name: &str, separator: char) -> Option<String> {
 impl fmt::Debug for ViewFinder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ViewFinder")
-            .field("directory", &self.directory)
+            .field("directories", &self.directories)
             .field("namespaces", &self.namespaces)
             .field("extensions", &self.extensions)
             .finish_non_exhaustive()
@@ -325,7 +348,10 @@ mod tests {
 
         let namespaces = BTreeMap::from([("package".to_owned(), ViewSource::Directory(root.join("package")))]);
         let extensions = vec!["html".to_owned(), "txt".to_owned()];
-        (ViewFinder::new(root.join("views"), namespaces, extensions, true), root)
+        (
+            ViewFinder::new(vec![root.join("views")], namespaces, extensions, true),
+            root,
+        )
     }
 
     #[test]
@@ -341,6 +367,11 @@ mod tests {
     #[test]
     fn namespaces_have_their_own_directories() {
         let (finder, root) = finder("namespaces", &["package/welcome.html"]);
+
+        assert_eq!(finder.locations(), [root.join("views")]);
+        assert!(
+            matches!(finder.namespaces().get("package"), Some(ViewSource::Directory(path)) if *path == root.join("package"))
+        );
 
         assert_eq!(
             finder.find("package::welcome").unwrap().path,
@@ -400,7 +431,10 @@ mod tests {
         let source = ViewSource::Embedded(Embedded::__new(directory, EMBEDDED));
         let namespaces = BTreeMap::from([("package".to_owned(), source)]);
         let extensions = vec!["html".to_owned()];
-        (ViewFinder::new(root.join("views"), namespaces, extensions, debug), root)
+        (
+            ViewFinder::new(vec![root.join("views")], namespaces, extensions, debug),
+            root,
+        )
     }
 
     #[test]

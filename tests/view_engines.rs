@@ -299,3 +299,42 @@ async fn the_debug_page_shows_the_source_an_engine_gives_with_its_error() {
         .assert_see("/embedded/views/report.broken:2")
         .assert_see_html(r#"aria-current="true"><span class="line-number">2</span>{{ nmae }}"#);
 }
+
+#[tokio::test]
+async fn additional_view_locations_are_searched_before_the_default() {
+    let root = root(
+        "locations",
+        &[
+            ("resources/first/welcome.txt", "first"),
+            ("resources/second/welcome.txt", "second"),
+            ("resources/views/welcome.txt", "default"),
+            ("resources/views/fallback.txt", "fallback"),
+        ],
+    );
+    let base = root.to_path_buf();
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_views(move |views, _| {
+            views
+                .engine("txt", Placeholders)
+                .namespace("package", "vendor/package/views")
+                .location("resources/first")
+                .location("resources/second");
+            assert!(views.namespaces().contains_key("package"));
+            assert_eq!(
+                views.locations(),
+                [
+                    base.join("resources/first"),
+                    base.join("resources/second"),
+                    base.join("resources/views")
+                ]
+            );
+        })
+        .create();
+
+    app.scope(async || {
+        assert_eq!(view("welcome", ()).render().unwrap().as_str(), "first");
+        assert_eq!(view("fallback", ()).render().unwrap().as_str(), "fallback");
+    })
+    .await;
+}
