@@ -490,6 +490,8 @@ The `vite` function renders script and stylesheet tags for your [Vite](https://v
 
 Every entry point must be listed in `input` inside `vite.config.ts`. New applications list `resources/js/app.tsx` (which imports `resources/css/app.css` for Inertia pages), so add `resources/css/app.css` to `input` if you load it directly in a server-rendered layout. For React entry points, include `{{ vite_react_refresh() }}` before `{{ vite(...) }}`.
 
+For a second Vite build, use `vite_with(["resources/js/app.js"], "admin-build")` in Rust or MiniJinja. This chooses a build directory for that call.
+
 While Vite's dev server is running in debug mode, the browser also reloads automatically when your Rust application restarts with new code.
 
 <a name="content-security-policy-nonces"></a>

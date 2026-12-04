@@ -604,6 +604,27 @@ async fn vite_tags_come_from_the_build_manifest() {
 }
 
 #[tokio::test]
+async fn vite_can_choose_a_build_directory_for_one_call() {
+    let mut files = vite_files(false);
+    files.extend([
+        (
+            "public/admin-build/.vite/manifest.json",
+            r#"{"resources/js/app.ts":{"file":"assets/admin.js"}}"#,
+        ),
+        (
+            "resources/views/builds.html",
+            r#"{{ vite_with(["resources/js/app.ts"], "admin-build") }}|{{ vite("resources/js/app.ts") }}"#,
+        ),
+    ]);
+    let root = root("vite-other-build", &files);
+
+    let html = render(&root, view("builds", ())).await.unwrap();
+    let (admin, default) = html.split_once('|').unwrap();
+    assert!(admin.contains(r#"src="/admin-build/assets/admin.js""#), "{admin}");
+    assert!(default.contains(r#"src="/build/assets/app-1a2b.js""#), "{default}");
+}
+
+#[tokio::test]
 async fn vite_tags_point_at_the_dev_server_while_it_runs() {
     let root = root("vite-hot", &vite_files(true));
 

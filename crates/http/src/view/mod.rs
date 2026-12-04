@@ -589,8 +589,35 @@ where
     S: AsRef<str>,
 {
     let context = Context::expect("laravel::view::vite()");
-    let nonce = nonce_in(&context);
-    let assets = assets_for(&context, nonce.as_deref());
+    vite_tags(&context, entries, None)
+}
+
+/// Returns Vite's tags using a build directory relative to the application's public directory.
+/// The request's nonce and Vite development server settings also apply.
+///
+/// # Panics
+///
+/// Panics outside of the application.
+#[track_caller]
+pub fn vite_with<I, S>(entries: I, build_dir: &str) -> Html
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let context = Context::expect("laravel::view::vite_with()");
+    vite_tags(&context, entries, Some(build_dir))
+}
+
+fn vite_tags<I, S>(context: &Context, entries: I, build_dir: Option<&str>) -> Html
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let nonce = nonce_in(context);
+    let mut assets = assets_for(context, nonce.as_deref());
+    if let Some(build_dir) = build_dir {
+        assets = assets.build_dir(build_dir);
+    }
 
     let mut tags = assets.tags(entries);
     if context.config().app.debug && assets.is_running_hot() {
