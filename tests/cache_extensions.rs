@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::cache::{self, MemoryStore, Store};
+use laravel::cache::{self, Backend, MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::{CustomStore, StoreConfig};
 use laravel::container::Registrar;
@@ -407,6 +407,48 @@ async fn packages_register_drivers_and_the_application_replaces_them() -> larave
     replaced.scope(async || cache::get::<i64>("key").await).await?;
     assert!(store.reads().is_empty(), "the application's registration won");
     Ok(())
+}
+
+#[tokio::test]
+async fn repositories_identify_the_selected_backend_without_opening_it() -> laravel::Result<()> {
+    let builtin = Application::configure().replace_env(Env::default()).create();
+    builtin
+        .scope(async || {
+            assert_eq!(cache::store("memory")?.backend(), &Backend::Memory);
+            Ok::<_, laravel::Error>(())
+        })
+        .await?;
+
+    let overridden = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.cache.add_store("fallback", StoreConfig::failover(["memory"]));
+        })
+        .with_services(|app| {
+            app.cache().extend(
+                "MEMORY",
+                |_app, _definition| -> std::future::Ready<laravel::Result<MemoryStore>> {
+                    panic!("looking up the backend must not run the factory");
+                },
+            );
+        })
+        .create();
+    overridden
+        .scope(async || {
+            let manager = cache::manager();
+            let original = manager.store("memory")?;
+            let custom = Backend::Custom("memory".into());
+            assert_eq!(original.backend(), &custom);
+            assert_eq!(manager.store("memory")?.backend(), &custom);
+            assert_eq!(original.memo().backend(), &custom);
+            assert_eq!(manager.store("fallback")?.backend(), &Backend::Failover);
+
+            manager.add_store("memory", MemoryStore::default());
+            assert_eq!(manager.store("memory")?.backend(), &Backend::Added);
+            assert_eq!(original.backend(), &custom);
+            Ok::<_, laravel::Error>(())
+        })
+        .await
 }
 
 fn memo_app() -> (Application, StubStore) {

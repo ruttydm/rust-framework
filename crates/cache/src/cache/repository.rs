@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tracing::Instrument;
 
+use super::Backend;
 use super::lock::Lock;
 use super::store::ErasedStore;
 use crate::clock::exact_duration;
@@ -58,16 +59,18 @@ pub struct Repository {
     prefix: Arc<str>,
     store: Arc<dyn ErasedStore>,
     id: u64,
+    backend: Backend,
     memoized: bool,
 }
 
 impl Repository {
-    pub(super) fn new(name: &str, prefix: Arc<str>, store: Arc<dyn ErasedStore>, id: u64) -> Self {
+    pub(super) fn new(name: &str, prefix: Arc<str>, store: Arc<dyn ErasedStore>, id: u64, backend: Backend) -> Self {
         Self {
             name: name.into(),
             prefix,
             store,
             id,
+            backend,
             memoized: false,
         }
     }
@@ -76,6 +79,14 @@ impl Repository {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The implementation selected when this repository was resolved.
+    ///
+    /// Looking it up doesn't open a connection or run a custom driver's factory.
+    #[must_use]
+    pub fn backend(&self) -> &Backend {
+        &self.backend
     }
 
     /// This store with a memo, which remembers the values it reads for the rest of the current

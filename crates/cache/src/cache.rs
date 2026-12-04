@@ -54,18 +54,48 @@ pub struct CacheManager {
 /// Creates a database cache store from its configuration.
 pub type DatabaseStoreFactory = fn(&Container, &crate::config::cache::DatabaseStore) -> Result<Arc<dyn ErasedStore>>;
 
-enum Slot {
-    Defined(StoreConfig),
-    Created { id: u64, store: Arc<dyn ErasedStore> },
+/// The implementation selected for a cache repository.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Backend {
+    /// The built-in in-memory store.
+    Memory,
+    /// The built-in store that discards writes.
+    Discard,
+    /// The built-in database store.
+    Database,
+    /// The built-in Redis store.
+    Redis,
+    /// The built-in failover store, which can use different stores across operations.
+    Failover,
+    /// A registered driver, identified by its case-normalized name.
+    Custom(String),
+    /// A store supplied directly through [`CacheManager::add_store`].
+    Added,
+    /// A built-in store whose required Cargo feature is disabled.
+    Unavailable,
 }
 
-impl Slot {
-    fn created(store: Arc<dyn ErasedStore>) -> Self {
+enum Slot {
+    Defined(StoreConfig),
+    Created(ResolvedStore),
+}
+
+#[derive(Clone)]
+struct ResolvedStore {
+    id: u64,
+    store: Arc<dyn ErasedStore>,
+    backend: Backend,
+}
+
+impl ResolvedStore {
+    fn new(store: Arc<dyn ErasedStore>, backend: Backend) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-        Self::Created {
+        Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             store,
+            backend,
         }
     }
 }
@@ -147,15 +177,15 @@ impl CacheManager {
     /// store whose table name isn't an identifier. A store whose driver needs a Cargo feature that
     /// isn't enabled fails on its first operation instead.
     pub fn store(&self, name: &str) -> Result<Repository> {
-        let (id, store) = self.resolve(name)?;
+        let ResolvedStore { id, store, backend } = self.resolve(name)?;
 
-        Ok(Repository::new(name, Arc::clone(&self.prefix), store, id))
+        Ok(Repository::new(name, Arc::clone(&self.prefix), store, id, backend))
     }
 
-    fn resolve(&self, name: &str) -> Result<(u64, Arc<dyn ErasedStore>)> {
+    fn resolve(&self, name: &str) -> Result<ResolvedStore> {
         let config = match self.stores.lock().unwrap_or_else(PoisonError::into_inner).get(name) {
             None => return Err(crate::error::fail(format!("cache store `{name}` isn't defined"))),
-            Some(Slot::Created { id, store }) => return Ok((*id, Arc::clone(store))),
+            Some(Slot::Created(store)) => return Ok(store.clone()),
             Some(Slot::Defined(config)) => config.clone(),
         };
 
@@ -165,13 +195,13 @@ impl CacheManager {
         let mut stores = self.stores.lock().unwrap_or_else(PoisonError::into_inner);
         let slot = stores.entry(name.to_owned()).or_insert(Slot::Defined(config));
         if let Slot::Defined(_) = slot {
-            *slot = Slot::created(created);
+            *slot = Slot::Created(created);
         }
-        let Slot::Created { id, store } = slot else {
+        let Slot::Created(store) = slot else {
             unreachable!("the store was just created");
         };
 
-        let resolved = (*id, Arc::clone(store));
+        let resolved = store.clone();
         drop(stores);
 
         Ok(resolved)
@@ -214,7 +244,7 @@ impl CacheManager {
     /// ```
     pub fn add_store(&self, name: impl Into<String>, store: impl Store) {
         let name = name.into();
-        let slot = Slot::created(Arc::new(store));
+        let slot = Slot::Created(ResolvedStore::new(Arc::new(store), Backend::Added));
         let replaced = self
             .stores
             .lock()
@@ -225,45 +255,55 @@ impl CacheManager {
         drop(replaced);
     }
 
-    fn create(&self, name: &str, config: &StoreConfig) -> Result<Arc<dyn ErasedStore>> {
-        if let Some(factory) = self.drivers.0.get(&config.driver().to_ascii_lowercase()) {
-            return Ok(Arc::new(lazy::LazyStore::new(
-                format!("cache store `{name}`"),
-                StoreDefinition::new(name, config.clone()),
-                Arc::clone(factory),
-                self.services.clone(),
-            )));
+    fn create(&self, name: &str, config: &StoreConfig) -> Result<ResolvedStore> {
+        let driver = config.driver().to_ascii_lowercase();
+        if let Some(factory) = self.drivers.0.get(&driver) {
+            return Ok(ResolvedStore::new(
+                Arc::new(lazy::LazyStore::new(
+                    format!("cache store `{name}`"),
+                    StoreDefinition::new(name, config.clone()),
+                    Arc::clone(factory),
+                    self.services.clone(),
+                )),
+                Backend::Custom(driver),
+            ));
         }
 
-        match config {
-            StoreConfig::Memory => Ok(Arc::new(MemoryStore::default())),
-            StoreConfig::Discard => Ok(Arc::new(DiscardStore)),
+        let (store, backend): (Arc<dyn ErasedStore>, Backend) = match config {
+            StoreConfig::Memory => (Arc::new(MemoryStore::default()), Backend::Memory),
+            StoreConfig::Discard => (Arc::new(DiscardStore), Backend::Discard),
             StoreConfig::Database(store) => match self.database {
-                Some(create) => create(&self.services, store),
-                None => Ok(self.unavailable(
-                    name,
-                    config,
-                    "the database cache store needs a database driver feature: `database-sqlite`, \
-                     `database-postgres` or `database-mysql`",
-                )),
+                Some(create) => (create(&self.services, store)?, Backend::Database),
+                None => (
+                    self.unavailable(
+                        name,
+                        config,
+                        "the database cache store needs a database driver feature: `database-sqlite`, \
+                         `database-postgres` or `database-mysql`",
+                    ),
+                    Backend::Unavailable,
+                ),
             },
             #[cfg(feature = "redis")]
-            StoreConfig::Redis(store) => self.create_redis_store(store),
+            StoreConfig::Redis(store) => (self.create_redis_store(store)?, Backend::Redis),
             #[cfg(not(feature = "redis"))]
-            StoreConfig::Redis(_) => {
-                Ok(self.unavailable(name, config, "the redis cache store needs the `redis` feature"))
-            }
+            StoreConfig::Redis(_) => (
+                self.unavailable(name, config, "the redis cache store needs the `redis` feature"),
+                Backend::Unavailable,
+            ),
             StoreConfig::Failover(failover) => {
                 let stores = failover
                     .stores
                     .iter()
-                    .map(|store| Ok((store.clone(), self.resolve(store)?.1)))
+                    .map(|store| Ok((store.clone(), self.resolve(store)?.store)))
                     .collect::<Result<_>>()?;
 
-                Ok(Arc::new(failover::FailoverStore::new(name, stores)))
+                (Arc::new(failover::FailoverStore::new(name, stores)), Backend::Failover)
             }
             _ => unreachable!("boot checks that every custom store's driver is registered"),
-        }
+        };
+
+        Ok(ResolvedStore::new(store, backend))
     }
 
     #[cfg(feature = "redis")]

@@ -194,6 +194,8 @@ use laravel::cache;
 let report: Option<String> = cache::store("reports")?.get("monthly").await?;
 ```
 
+Use `repository.backend()` to identify the implementation selected for a named store. A factory registered under a built-in driver name is reported as `Backend::Custom` with that driver's name. Checking the backend does not open a connection or run the factory.
+
 You may use the cache from handlers, middleware, console commands, queued jobs, and anywhere else your application runs. If you spawn your own async task and want to access the cache inside it, use [`laravel::task::spawn`](tasks.md#spawned-tasks) rather than `tokio::spawn`.
 
 <a name="retrieving-items"></a>
